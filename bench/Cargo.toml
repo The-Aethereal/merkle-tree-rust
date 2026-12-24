@@ -1,0 +1,27 @@
+[package]
+name = "counterfoil-bench"
+description = "Benchmarks against the first version of this project, which is kept here unchanged"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# A workspace of its own, so that the first version's dependencies stay out of
+# the real one.
+[workspace]
+
+[lib]
+path = "src/original.rs"
+name = "original"
+
+[[bin]]
+name = "counterfoil-bench"
+path = "src/main.rs"
+
+[dependencies]
+alloy-primitives = "1.5.2"
+counterfoil = { path = "../crates/log" }
+counterfoil-verify = { path = "../crates/verify" }
+
+[profile.release]
+lto = true
+codegen-units = 1
