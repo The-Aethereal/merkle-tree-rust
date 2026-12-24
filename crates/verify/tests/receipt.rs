@@ -202,6 +202,8 @@ fn malformed_notes_and_keys() {
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig { failure_persistence: None, ..Default::default() })]
+
     /// Whatever parses is written back byte for byte, so a receipt has one form.
     #[test]
     fn receipts_round_trip(

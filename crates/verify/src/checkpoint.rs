@@ -152,6 +152,11 @@ pub struct VerifiedCheckpoint {
     pub ignored_signatures: usize,
 }
 
+/// Reads what a signed checkpoint says **without checking its signatures**.
+pub fn read_checkpoint(note: &str) -> Result<Checkpoint, FormatError> {
+    Checkpoint::parse(Note::parse(note)?.text)
+}
+
 /// Checks a checkpoint's signatures against `policy`.
 pub fn verify_checkpoint(
     note: &str,

@@ -218,6 +218,8 @@ fn consistency_accepts_every_true_extension() {
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig { failure_persistence: None, ..Default::default() })]
+
     /// Changing any single bit of a proof or root makes it invalid.
     #[test]
     fn any_changed_bit_is_rejected(
