@@ -383,7 +383,11 @@ fn run_audit(
         writeln!(out, "files       DAMAGED: 'tree' or 'commit' does not match the entries")?;
     }
     if report.history == History::Intact && size > covered {
-        writeln!(out, "note        {} newer entries are not covered by it", size - covered)?;
+        writeln!(
+            out,
+            "note        entries added since then, which it does not cover: {}",
+            size - covered
+        )?;
     }
     writeln!(out, "result      {}", if report.is_clean() { "PASS" } else { "FAIL" })?;
     out.flush()?;

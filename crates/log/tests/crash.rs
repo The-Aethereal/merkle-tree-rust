@@ -189,7 +189,16 @@ fn audit_finds_every_changed_byte() {
                     assert_eq!(report.history, History::Changed, "{context}");
                     assert_eq!(report.altered[0], (at / record_len) as u64, "{context}");
                 }
-                _ => assert_eq!(report.history, History::Intact, "{context}"),
+                1 => {
+                    assert_eq!((report.history, report.altered_count), (History::Intact, 0));
+                    assert!(report.bookkeeping_damaged, "{context}");
+                }
+                // One slot is a copy of an older state, or may be cut short by a
+                // crash, so losing it is not damage. All entries are still found.
+                _ => {
+                    assert_eq!((report.history, report.size), (History::Intact, 6), "{context}");
+                    assert!(report.is_clean(), "{context}");
+                }
             }
             if which == 1 {
                 // Rebuilding `tree` from intact entries must never be refused,
@@ -217,6 +226,63 @@ fn audit_names_only_the_entry_whose_length_changed() {
         let report = audit(log_with(&files).path(), &good).unwrap();
         assert_eq!((report.history, report.altered), (History::Changed, vec![2]), "{name}");
     }
+}
+
+/// Entries after the checkpoint are compared with the log's own hashes only.
+#[test]
+fn audit_separates_covered_and_newer_entries() {
+    let (old, files) = before_and_after(3, 3);
+    let earlier = checkpoint(log_with(&old).path());
+    let record_len = files[0].len() / 6;
+    for index in 0..6 {
+        let mut files = files.clone();
+        files[0][index * record_len + 25] ^= 1;
+        let report = audit(log_with(&files).path(), &earlier).unwrap();
+        let history = if index < 3 { History::Changed } else { History::Intact };
+        assert_eq!((report.history, &report.altered), (history, &vec![index as u64]));
+        assert_eq!((report.size, report.altered_count), (6, 1));
+        assert!(!report.is_clean() && !report.bookkeeping_damaged);
+    }
+    assert!(audit(log_with(&files).path(), &earlier).unwrap().is_clean());
+
+    // Every entry altered: all are counted, the first ten are listed.
+    let (_, files) = before_and_after(1, 14);
+    let good = checkpoint(log_with(&files).path());
+    let mut changed = files.clone();
+    let (mut at, mut count) = (0, 0);
+    while at < changed[0].len() {
+        let len = 52 + usize::from(files[0][at]);
+        changed[0][at + 20] = b'E';
+        (at, count) = (at + len, count + 1);
+    }
+    let report = audit(log_with(&changed).path(), &good).unwrap();
+    assert_eq!((count, report.altered_count, report.altered.len()), (15, 15, 10));
+}
+
+#[test]
+fn audit_without_the_other_files() {
+    let (_, files) = before_and_after(3, 3);
+    let good = checkpoint(log_with(&files).path());
+    let expect_damage = |log: TempDir| {
+        let report = audit(log.path(), &good).unwrap();
+        assert_eq!((report.history, report.size, report.altered_count), (History::Intact, 6, 0));
+        assert!(report.bookkeeping_damaged && !report.is_clean());
+    };
+    let log = log_with(&files);
+    fs::remove_file(log.path().join("tree")).unwrap();
+    expect_damage(log);
+    expect_damage(log_with(&[files[0].clone(), files[1].clone(), vec![0; 5000]]));
+
+    let log = log_with(&files);
+    fs::remove_file(log.path().join("commit")).unwrap();
+    assert!(matches!(audit(log.path(), &good), Err(Error::NotALog)));
+
+    // Without `commit`, a changed entry is still found and named.
+    let mut changed = files[0].clone();
+    changed[25] ^= 1;
+    let report = audit(log_with(&[changed, files[1].clone(), vec![0; 5000]]).path(), &good);
+    let report = report.unwrap();
+    assert_eq!((report.history, report.altered), (History::Changed, vec![0]));
 }
 
 /// An attacker who can write files can also update every hash in them. Only the

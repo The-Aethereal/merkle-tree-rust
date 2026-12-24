@@ -7,10 +7,10 @@
 
 use crate::Error;
 use crate::store::{Head, Record, TreeFile};
-use crate::tree::{Frontier, Nodes};
+use crate::tree::Frontier;
 use counterfoil_verify::Checkpoint;
 use std::fs::File;
-use std::io::{BufReader, Seek, SeekFrom};
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// How many damaged entries are listed by index.
@@ -60,20 +60,20 @@ pub fn audit(dir: &Path, checkpoint: &Checkpoint) -> Result<Report, Error> {
     let entries = File::open(dir.join("entries"))?;
     let entries_len = entries.metadata()?.len();
     let mut entries = BufReader::with_capacity(1 << 16, entries);
-    let mut tree = File::open(dir.join("tree")).ok().map(TreeFile);
+    let mut tree = StoredTree::open(dir);
 
     let mut computed = Frontier::default();
     let mut root_at_checkpoint = (checkpoint.size == 0).then(|| computed.root());
     let mut bookkeeping_damaged = head.is_none();
     let (mut altered, mut altered_count) = (Vec::new(), 0);
-    let mut position = 0;
+    let mut position = 0_u64;
     for index in 0.. {
         let record = Record::read(&mut entries)?;
-        let stored = tree.as_mut().and_then(|tree| tree.node(0, index).ok());
-        let next = tree.as_mut().and_then(|tree| tree.entry_offset(index + 1).ok());
+        let stored = tree.next(index)?;
         let must_exist = index < committed;
         let intact = record.as_ref().is_some_and(|record| {
-            let as_in_tree = stored.is_none_or(|stored| stored == record.stored_hash);
+            let as_in_tree =
+                stored.as_ref().is_none_or(|stored| stored[8..40] == record.stored_hash);
             record.is_intact() && (as_in_tree || !must_exist)
         });
         // Past the committed entries there may be more, if `commit` is damaged
@@ -89,8 +89,15 @@ pub fn audit(dir: &Path, checkpoint: &Checkpoint) -> Result<Report, Error> {
         }
         // After an unreadable entry nothing can be hashed into the right place.
         let Some(record) = record else { break };
-        computed.push(record.entry.leaf_hash().to_hash(), |_| {});
 
+        let mut expected = position.to_le_bytes().to_vec();
+        computed.push(record.entry.leaf_hash().to_hash(), |node| expected.extend(node));
+        if must_exist && altered_count == 0 && stored != Some(expected) {
+            bookkeeping_damaged = true;
+        }
+        if head.is_some_and(|head| head.size == computed.size() && head.root != computed.root()) {
+            bookkeeping_damaged |= altered_count == 0;
+        }
         if computed.size() == checkpoint.size {
             let root = computed.root();
             root_at_checkpoint = Some(root);
@@ -101,23 +108,16 @@ pub fn audit(dir: &Path, checkpoint: &Checkpoint) -> Result<Report, Error> {
                 bookkeeping_damaged = true;
             }
         }
-        if let Some(head) = head.filter(|head| head.size == computed.size()) {
-            let stored = tree.as_mut().and_then(|tree| Frontier::load(tree, head.size).ok());
-            bookkeeping_damaged |= altered_count == 0
-                && (computed.root() != head.root
-                    || stored.is_none_or(|stored| stored.root() != head.root));
-        }
 
-        // If this entry's length was changed, find the next one with the
-        // offsets in `tree`, so that only this entry is reported. Only ever
-        // move forwards, so that forged offsets cannot make this loop.
         let start = position;
         position += record.len();
-        if let Some(next) = next
-            .filter(|next| !intact && *next != position && (start + 1..=entries_len).contains(next))
-        {
-            position = next;
-            entries.seek(SeekFrom::Start(next))?;
+        if !intact {
+            // If this entry's length was changed, the next one is found with the
+            // offsets in `tree`, so that only this entry is reported. Only ever
+            // move forwards, so that forged offsets cannot make this loop.
+            let next = tree.offset(index + 1);
+            position = next.filter(|n| (start + 1..=entries_len).contains(n)).unwrap_or(position);
+            entries.seek(SeekFrom::Start(position))?;
         }
     }
 
@@ -128,4 +128,35 @@ pub fn audit(dir: &Path, checkpoint: &Checkpoint) -> Result<Report, Error> {
         None => History::Truncated,
     };
     Ok(Report { history, size: computed.size(), altered, altered_count, bookkeeping_damaged })
+}
+
+/// The `tree` file, read once from start to end. It may be missing.
+struct StoredTree {
+    sequential: Option<BufReader<File>>,
+    random: Option<TreeFile>,
+}
+
+impl StoredTree {
+    fn open(dir: &Path) -> Self {
+        let open = || File::open(dir.join("tree")).ok();
+        Self {
+            sequential: open().map(|file| BufReader::with_capacity(1 << 16, file)),
+            random: open().map(TreeFile),
+        }
+    }
+
+    /// What is stored for the next leaf: the offset of its entry, its hash and
+    /// the other nodes it completes.
+    fn next(&mut self, index: u64) -> Result<Option<Vec<u8>>, Error> {
+        let Some(file) = &mut self.sequential else { return Ok(None) };
+        let mut stored = vec![0; 8 + 32 * (1 + index.trailing_ones() as usize)];
+        match file.read_exact(&mut stored) {
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+            result => Ok(result.map(|()| Some(stored))?),
+        }
+    }
+
+    fn offset(&mut self, index: u64) -> Option<u64> {
+        self.random.as_mut()?.entry_offset(index).ok()
+    }
 }
