@@ -261,6 +261,19 @@ fn a_changed_receipt_is_rejected() {
     }
 }
 
+#[test]
+fn malformed_requests() {
+    let hash = counterfoil_verify::note::encode_hash(&[1; 32]);
+    let request =
+        |count: usize| format!("old 5\n{}\ncheckpoint", format!("{hash}\n").repeat(count));
+    assert_eq!(Request::parse(&request(63)).unwrap().proof.len(), 63);
+    assert!(Request::parse(&request(64)).is_err(), "the protocol's limit is 63");
+    for bad in ["", "\n\n", "old\n\nc", "old 05\n\nc", "new 5\n\nc", "old 5\nAAAA\n\nc", "old 5\n"]
+    {
+        assert!(Request::parse(bad).is_err(), "{bad:?}");
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, ..Default::default() })]
 

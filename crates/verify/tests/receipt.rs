@@ -1,8 +1,8 @@
 //! Signed notes, checkpoints and receipts: known answers and tampering.
 
 use counterfoil_verify::checkpoint::{CheckpointError, cosignature_message, verify_checkpoint};
-use counterfoil_verify::note::{Note, SignatureLine};
-use counterfoil_verify::receipt::ReceiptError;
+use counterfoil_verify::note::{Note, SignatureLine, parse_decimal};
+use counterfoil_verify::receipt::{MAX_ENTRY_LEN, MAX_RECEIPT_LEN, ReceiptError};
 use counterfoil_verify::{
     Checkpoint, Entry, FormatError, KeyKind, Policy, ProofError, Receipt, VerifierKey,
 };
@@ -150,6 +150,7 @@ fn only_trusted_keys_count() {
     let error = verify_checkpoint(&text, &two);
     assert_eq!(error, Err(CheckpointError::TooFewWitnesses { found: 1, required: 2 }));
     assert!(verify_checkpoint(&text, &two.clone().require(1).unwrap()).is_ok());
+    assert!(two.clone().require(2).is_ok());
     assert!(two.require(3).is_err());
 }
 
@@ -199,6 +200,78 @@ fn malformed_notes_and_keys() {
     let note = format!("{extended}\n{}", sign(&extended, &key));
     let error = verify_checkpoint(&note, &Policy::new(key.1, vec![]).unwrap());
     assert!(matches!(error, Err(CheckpointError::Format(_))), "extension lines are refused");
+}
+
+#[test]
+fn key_names_and_kinds() {
+    let key = SigningKey::from_bytes(&[1; 32]).verifying_key();
+    let new = |name: &str| VerifierKey::new(name, KeyKind::Log, key);
+    for good in ["a", "example.com/log", &"n".repeat(255), "überall"] {
+        assert_eq!(new(good).unwrap().to_string().parse(), new(good));
+    }
+    for bad in ["", "a b", "a+b", "a\nb", "a\u{a0}b", "a\u{7f}b", &"n".repeat(256)] {
+        assert!(new(bad).is_err(), "{bad:?}");
+    }
+    let witness = witness_key().1;
+    assert_eq!(witness.to_string().parse(), Ok(witness));
+}
+
+#[test]
+fn numbers_have_one_form() {
+    assert_eq!(parse_decimal("0"), Ok(0));
+    assert_eq!(parse_decimal("18446744073709551615"), Ok(u64::MAX));
+    for bad in ["", "+5", "-5", " 5", "05", "00", "5a", "٣", "18446744073709551616"] {
+        assert!(parse_decimal(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn limits_are_exact() {
+    let with = |change: &dyn Fn(&mut Receipt)| {
+        let mut receipt = receipt();
+        change(&mut receipt);
+        Receipt::parse(receipt.to_string().as_bytes())
+    };
+    assert!(with(&|r| r.entry.data = vec![b'x'; MAX_ENTRY_LEN]).is_ok());
+    let error = with(&|r| r.entry.data = vec![b'x'; MAX_ENTRY_LEN + 1]);
+    assert_eq!(error, Err(FormatError("the entry is too large")));
+    assert!(with(&|r| r.proof = vec![[0; 32]; 64]).is_ok());
+    let error = with(&|r| r.proof = vec![[0; 32]; 65]);
+    assert_eq!(error, Err(FormatError("the proof is too long")));
+
+    let padded = |len: usize| {
+        let empty = with(&|r| r.checkpoint = String::new()).unwrap().to_string().len();
+        with(&|r| r.checkpoint = "c".repeat(len - empty))
+    };
+    assert!(padded(MAX_RECEIPT_LEN).is_ok());
+    assert_eq!(padded(MAX_RECEIPT_LEN + 1), Err(FormatError("the receipt is too large")));
+
+    let line = |i: u32| sign("", &keys(&format!("k{i}"), KeyKind::Log, 1));
+    let note = |count| format!("text\n\n{}", (0..count).map(line).collect::<String>());
+    assert_eq!(Note::parse(&note(64)).unwrap().signatures.len(), 64);
+    assert!(Note::parse(&note(65)).is_err());
+}
+
+#[test]
+fn errors_say_which_check_failed() {
+    let policy = policy();
+    let message = |text: String| check(text.as_bytes(), &policy).unwrap_err().to_string();
+    let good = receipt().to_string();
+    for (from, to, expected) in [
+        ("index 2", "index 02", "not a valid receipt: expected a plain decimal number"),
+        (
+            "index 2",
+            "index 9",
+            "entry is not in the signed log: index 9 does not exist in a tree of size 3",
+        ),
+        (
+            "\n3\n",
+            "\n4\n",
+            "checkpoint not accepted: the signature by \"example.com/log\" is not valid",
+        ),
+    ] {
+        assert_eq!(message(good.replacen(from, to, 1)), expected);
+    }
 }
 
 proptest! {
