@@ -76,7 +76,9 @@ function show(state, mark, headline, summary, outcome) {
 }
 
 function update() {
-  const [receipt, logKey, witnessKeys] = inputs.map((input) => input.value);
+  let [receipt, logKey, witnessKeys] = inputs.map((input) => input.value);
+  // Copying text often loses the newline at its very end.
+  if (receipt && !receipt.endsWith("\n")) receipt += "\n";
   $("tamper").disabled = !/^extra /m.test(receipt);
   if (!receipt.trim()) {
     show("idle", "?", "No receipt yet", "Add a receipt and the log's public key, or load the example.");

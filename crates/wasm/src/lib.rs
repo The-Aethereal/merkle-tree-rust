@@ -1,7 +1,7 @@
 //! Browser bindings. All decisions are made in `counterfoil-verify`, the same
 //! code the command-line tool runs. This file only passes values across.
 
-use counterfoil_verify::{CheckpointError, Policy, Receipt, ReceiptError, VerifierKey};
+use counterfoil_verify::{CheckpointError, KeyKind, Policy, Receipt, ReceiptError, VerifierKey};
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// The result of checking a receipt, for the page to display.
@@ -62,7 +62,11 @@ pub fn check(receipt: &[u8], log_key: &str, witness_keys: &str) -> Outcome {
         Err(error) => {
             let failed = match error {
                 ReceiptError::Format(_) => "format",
-                ReceiptError::Checkpoint(CheckpointError::TooFewWitnesses { .. }) => "witness",
+                ReceiptError::Checkpoint(CheckpointError::Format(_)) => "format",
+                ReceiptError::Checkpoint(
+                    CheckpointError::TooFewWitnesses { .. }
+                    | CheckpointError::BadSignature { kind: KeyKind::Witness, .. },
+                ) => "witness",
                 ReceiptError::Checkpoint(_) => "signature",
                 ReceiptError::Inclusion(_) => "entry",
             };

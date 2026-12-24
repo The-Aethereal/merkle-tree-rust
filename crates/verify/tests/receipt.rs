@@ -123,7 +123,7 @@ fn every_changed_field_is_rejected_for_the_right_reason() {
         check(|r| r.index = 3),
         ReceiptError::Inclusion(ProofError::IndexOutOfRange { index: 3, size: 3 })
     );
-    let bad = CheckpointError::BadSignature { name: "example.com/log".into() };
+    let bad = CheckpointError::BadSignature { name: "example.com/log".into(), kind: KeyKind::Log };
     assert_eq!(
         check(|r| r.checkpoint = r.checkpoint.replacen("\n3\n", "\n4\n", 1)),
         ReceiptError::Checkpoint(bad)
@@ -162,11 +162,15 @@ fn log_and_witness_signatures_are_not_interchangeable() {
     assert_ne!(log.1.id(), witness.1.id());
     assert!(Policy::new(witness.1.clone(), vec![]).is_err());
     assert!(Policy::new(log.1.clone(), vec![log.1.clone()]).is_err());
-    assert!(Policy::new(log.1.clone(), vec![witness.1.clone(), witness.1.clone()]).is_err());
+    // One signer must not count as two, and not as a witness of itself.
+    let (w1, w2) = (witness_key().1, keys("witness.example/w2", KeyKind::Witness, 2).1);
+    assert!(Policy::new(log.1.clone(), vec![w1.clone(), w1.clone()]).is_err());
+    assert!(Policy::new(log.1.clone(), vec![w1.clone(), w2]).is_err());
+    assert!(Policy::new(log.1.clone(), vec![witness.1.clone()]).is_err());
 
     let text = Checkpoint { origin: "example.com/log".into(), size: 0, root: [0; 32] }.to_string();
     let only_cosigned = format!("{text}\n{}", cosign(&text, 5, &witness));
-    let error = verify_checkpoint(&only_cosigned, &Policy::new(log.1, vec![witness.1]).unwrap());
+    let error = verify_checkpoint(&only_cosigned, &Policy::new(log.1, vec![w1]).unwrap());
     assert_eq!(error, Err(CheckpointError::NotSignedByLog));
 }
 

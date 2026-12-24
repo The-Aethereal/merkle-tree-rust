@@ -100,6 +100,11 @@ impl VerifierKey {
         self.id
     }
 
+    /// Whether both are the same Ed25519 key, whatever their names and kinds.
+    pub(crate) fn same_key(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+
     pub(crate) fn verify(&self, message: &[u8], signature: &[u8]) -> bool {
         // `verify_strict` also rejects weak keys and malleable signatures.
         Signature::from_slice(signature)

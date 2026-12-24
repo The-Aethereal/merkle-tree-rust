@@ -107,6 +107,14 @@ async function main() {
   assert.deepEqual(await verdict(), ["Not valid", "fail skip skip skip"]);
   await type("receipt", receipt.replace(/^— witness.*\n/m, ""));
   assert.deepEqual(await verdict(), ["Not valid", "pass pass fail skip"]);
+  // Spoil the last signature, which is the witness's.
+  await type("receipt", receipt.replace(/(witness\S* .{40})(.)/, (_, a, b) => a + (b === "A" ? "B" : "A")));
+  assert.deepEqual(await verdict(), ["Not valid", "pass pass fail skip"]);
+  await type("receipt", receipt.trimEnd());
+  assert.deepEqual(await verdict(), ["Genuine", "pass pass pass pass"]);
+  await type("receipt", receipt.replace("\n\n— ", "\n— "));
+  assert.deepEqual(await verdict(), ["Not valid", "fail skip skip skip"]);
+  await type("receipt", receipt);
   await type("witness-keys", "");
   assert.deepEqual(await verdict(), ["Genuine", "pass pass skip pass"]);
   await type("log-key", example("log.pub").replace("payments", "payment"));

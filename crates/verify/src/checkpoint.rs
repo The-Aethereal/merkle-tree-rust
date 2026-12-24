@@ -63,11 +63,21 @@ impl Policy {
             if witness.kind() != KeyKind::Witness {
                 return Err(FormatError("a witness key is a log key"));
             }
-            if witnesses[..i].contains(witness) {
+            // Cosignatures do not cover the witness's name, so one key under two
+            // names would count twice. The log cannot be its own witness either.
+            if witnesses[..i].iter().any(|other| other.same_key(witness)) {
                 return Err(FormatError("the same witness key is listed twice"));
+            }
+            if witness.same_key(&log) {
+                return Err(FormatError("the log's own key is listed as a witness"));
             }
         }
         Ok(Self { log, required: witnesses.len(), witnesses })
+    }
+
+    /// The trusted witnesses.
+    pub fn witnesses(&self) -> &[VerifierKey] {
+        &self.witnesses
     }
 
     /// Accepts cosignatures from any `required` of the witnesses instead of all.
@@ -98,6 +108,8 @@ pub enum CheckpointError {
     BadSignature {
         /// The name of that key.
         name: String,
+        /// Whether it is the log's key or a witness's.
+        kind: KeyKind,
     },
     /// Too few trusted witnesses cosigned it.
     TooFewWitnesses {
@@ -116,7 +128,7 @@ impl fmt::Display for CheckpointError {
                 write!(f, "the checkpoint is from log {found:?}, not {expected:?}")
             }
             Self::NotSignedByLog => write!(f, "the trusted log key did not sign this checkpoint"),
-            Self::BadSignature { name } => write!(f, "the signature by {name:?} is not valid"),
+            Self::BadSignature { name, .. } => write!(f, "the signature by {name:?} is not valid"),
             Self::TooFewWitnesses { found, required } => {
                 write!(f, "{required} trusted cosignature(s) required, found {found}")
             }
@@ -175,14 +187,15 @@ pub fn verify_checkpoint(
     for line in &note.signatures {
         // A bad signature in a trusted key's name rejects the whole note, as
         // the specification recommends. Only unknown keys are skipped.
-        let bad = || CheckpointError::BadSignature { name: line.name.to_owned() };
+        let bad = |kind| CheckpointError::BadSignature { name: line.name.to_owned(), kind };
         if line.is_from(&policy.log) {
             if !policy.log.verify(note.text.as_bytes(), &line.signature) {
-                return Err(bad());
+                return Err(bad(KeyKind::Log));
             }
             signed_by_log = true;
         } else if let Some(witness) = policy.witnesses.iter().find(|key| line.is_from(key)) {
-            let time = verify_cosignature(note.text, line, witness).ok_or_else(bad)?;
+            let time = verify_cosignature(note.text, line, witness)
+                .ok_or_else(|| bad(KeyKind::Witness))?;
             cosignatures.push(Cosignature { witness: line.name.to_owned(), time });
         } else {
             ignored_signatures += 1;
