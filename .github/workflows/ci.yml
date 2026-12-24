@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: cargo fmt --all --check
+      # Without dev-dependencies, whose features could hide a missing one.
+      - run: cargo build --locked
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # The crash tests flush tens of thousands of times. On Linux they pick a
+      # RAM disk themselves. The kill test always uses the real disk.
+      - if: runner.os == 'macOS'
+        run: |
+          diskutil erasevolume HFS+ ram "$(hdiutil attach -nomount ram://1048576 | xargs)"
+          TMPDIR=/Volumes/ram cargo test --locked -p counterfoil --test crash
+      - run: cargo test --locked --workspace ${{ runner.os == 'macOS' && '--exclude counterfoil' || '' }}
+      - if: runner.os == 'macOS'
+        run: cargo test --locked -p counterfoil --lib --bins --test cli --test tree --test witness
+      - run: cargo build --locked --release && sh demo/check-readme.sh target/release/counterfoil
+
+  minimum-rust-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.89 --profile minimal
+      - run: cargo +1.89 check --locked --workspace
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: sh web/build.sh
+      - run: node web/test.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: receipt-checker
+          path: web/dist/counterfoil.html
+
+  # The first version of this project, kept in bench/: it must still accept the
+  # false proofs, or the regression tests prove nothing.
+  first-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: sha256sum -c original.sha256 && cargo test --locked
+        working-directory: bench
+
+  independent-implementations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: interop/go.mod
+          cache-dependency-path: interop/go.sum
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --locked --release
+      - run: sh interop/run.sh target/release/counterfoil
+      - run: sudo apt-get update && sudo apt-get install -y strace
+      - run: sh crates/log/tests/flush_order.sh target/release/counterfoil
+
+  fuzz:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo install cargo-fuzz --locked
+      - run: sh fuzz/run.sh 60
