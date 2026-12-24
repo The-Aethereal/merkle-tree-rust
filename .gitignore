@@ -1,1 +1,6 @@
-/target
+target/
+web/dist/
+fuzz/corpus/
+fuzz/artifacts/
+fuzz/coverage/
+*.key
