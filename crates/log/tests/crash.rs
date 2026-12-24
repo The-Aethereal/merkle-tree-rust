@@ -134,12 +134,36 @@ fn power_cut_during_the_commit() {
 }
 
 #[test]
+fn kept_entries_are_committed_at_once() {
+    let (old, new) = before_and_after(3, 3);
+    let log = log_with(&[new[0].clone(), old[1].clone(), old[2].clone()]);
+    let (writer, recovery) = Writer::open(log.path()).unwrap();
+    assert_eq!((writer.size(), recovery.entries_kept), (6, 3));
+    drop(writer);
+    assert_eq!(Reader::open(log.path()).unwrap().size(), 6);
+    assert_eq!(Writer::open(log.path()).unwrap().1, Recovery::default(), "nothing left to do");
+}
+
+/// Entries whose own hashes are right, but which are not the committed ones.
+#[test]
+fn a_rebuilt_tree_must_match_the_commit() {
+    let (_, files) = before_and_after(3, 3);
+    let (_, other) = before_and_after(3, 3);
+    assert_eq!(files[0].len(), other[0].len());
+    let log = log_with(&[other[0].clone(), files[1][..100].to_vec(), files[2].clone()]);
+    assert!(matches!(Writer::open(log.path()), Err(Error::Corrupt(_))));
+}
+
+#[test]
 fn readers_see_the_committed_state_while_an_append_is_unfinished() {
     let (old, new) = before_and_after(3, 3);
     let log = log_with(&[new[0].clone(), new[1].clone(), old[2].clone()]);
     let mut reader = Reader::open(log.path()).unwrap();
     assert_eq!(reader.size(), 3);
     assert!(matches!(reader.entry(3), Err(Error::OutOfRange { requested: 3, size: 3 })));
+    assert!(matches!(reader.root(4), Err(Error::OutOfRange { requested: 4, size: 3 })));
+    assert!(matches!(reader.prove_inclusion(0, 4), Err(Error::OutOfRange { .. })));
+    assert!(matches!(reader.prove_consistency(3, 4), Err(Error::OutOfRange { .. })));
 }
 
 #[test]
@@ -210,6 +234,7 @@ fn audit_finds_every_changed_byte() {
                     }
                 }
                 Writer::open(log.path()).unwrap();
+                Reader::open(log.path()).expect("usable again after opening for writing");
             }
         }
     }
