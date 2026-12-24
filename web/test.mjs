@@ -60,7 +60,7 @@ async function main() {
     return result.value;
   };
   const verdict = async () => [
-    await run(`document.getElementById("headline").textContent`),
+    await run(`document.getElementById("headline")?.textContent`), // absent while loading
     await run(`[...document.querySelectorAll("#checks li")].map((li) => li.className).join(" ")`),
   ];
   const click = (id) => run(`document.getElementById("${id}").click()`);
