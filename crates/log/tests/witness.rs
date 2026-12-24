@@ -243,6 +243,8 @@ fn an_unreadable_memory_is_not_an_empty_one() {
         std::fs::remove_file(path).unwrap();
         std::fs::create_dir(path).unwrap();
     }
+    // Without `--first-use`, treating it as empty would say "never seen" instead.
+    assert!(matches!(s.cosign(&request, false), Err(Error::Io(_))));
     assert!(matches!(s.cosign(&request, true), Err(Error::Io(_))));
     assert!(matches!(latest_checkpoint(s.log.path()), Err(Error::Io(_))));
     assert!(matches!(sign_checkpoint(s.log.path(), &s.log_key), Err(Error::Io(_))));
