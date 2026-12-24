@@ -35,7 +35,7 @@ jobs:
       - run: cargo test --locked --workspace ${{ runner.os == 'macOS' && '--exclude counterfoil' || '' }}
       - if: runner.os == 'macOS'
         run: cargo test --locked -p counterfoil --lib --bins --test cli --test tree --test witness
-      - run: cargo build --locked --release && sh demo/check-readme.sh target/release/counterfoil
+      - run: cargo build --locked --release && sh demo/demo.sh target/release/counterfoil
 
   minimum-rust-version:
     runs-on: ubuntu-latest
