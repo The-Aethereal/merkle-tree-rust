@@ -93,7 +93,8 @@ pub fn cosign(
 
     // Held until the new checkpoint is stored. Otherwise two requests could
     // both be compared with the same old one, and the smaller could win.
-    let _lock = files::lock(dir)?;
+    files::create_dir(dir)?;
+    let _lock = files::lock(&dir.join("lock"))?;
     let name: String = Sha256::digest(&new.origin).iter().map(|b| format!("{b:02x}")).collect();
     let path = dir.join(name);
     let seen = match fs::read_to_string(&path) {

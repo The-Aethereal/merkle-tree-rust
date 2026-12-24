@@ -136,6 +136,9 @@ impl SecretKey {
 /// against the log, so an honest operator must never produce them.
 pub fn sign_checkpoint(dir: &Path, key: &SecretKey) -> Result<String, Error> {
     key.expect(KeyKind::Log)?;
+    // Held while the last checkpoint is compared and replaced. The log is opened
+    // after that, so it cannot be older than the checkpoint.
+    let _lock = files::wait_for_lock(&dir.join("checkpoint.lock"))?;
     let mut log = Reader::open(dir)?;
     let size = log.size();
     let root = log.root(size)?;
@@ -179,9 +182,13 @@ pub fn attach_cosignature(
     line: &str,
     policy: &Policy,
 ) -> Result<VerifiedCheckpoint, Error> {
+    let _lock = files::wait_for_lock(&dir.join("checkpoint.lock"))?;
     let note = latest_checkpoint(dir)?
         .ok_or_else(|| Error::Refused("the log has no checkpoint yet".into()))?;
     let new = SignatureLine::parse(line.trim_end())?;
+    if !policy.witnesses().iter().any(|key| new.is_from(key)) {
+        return Err(Error::Refused("this is not a cosignature by the given witness key".into()));
+    }
     // A witness may sign the same checkpoint again later. Keep the newer one.
     let Note { text, signatures } = Note::parse(&note)?;
     let kept = signatures.iter().filter(|old| (old.name, old.id) != (new.name, new.id));

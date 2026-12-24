@@ -2,7 +2,8 @@
 //!
 //! Killing a process does not lose data that the operating system has cached, so
 //! it says nothing about power cuts. Those are covered by building, byte by
-//! byte, the files a power cut could leave and opening them.
+//! byte, files that a power cut could leave, and opening them: cut off at every
+//! length, with what is missing absent, zero or garbage.
 
 use counterfoil::audit::{History, audit};
 use counterfoil::store::{Reader, Recovery, Writer};
@@ -168,12 +169,22 @@ fn readers_see_the_committed_state_while_an_append_is_unfinished() {
 
 #[test]
 fn losing_committed_entries_is_an_error() {
-    let (_, files) = before_and_after(3, 3);
+    let (old, files) = before_and_after(3, 3);
+    let earlier = checkpoint(log_with(&old).path());
     let full = checkpoint(log_with(&files).path());
     for len in 0..files[0].len() {
         let log = log_with(&[files[0][..len].to_vec(), files[1].clone(), files[2].clone()]);
         assert!(matches!(Writer::open(log.path()), Err(Error::Corrupt(_))), "{len} bytes left");
-        assert!(!audit(log.path(), &full).unwrap().is_clean());
+        let report = audit(log.path(), &full).unwrap();
+        let record_len = files[0].len() / 6;
+        assert_eq!((report.history, report.altered_count), (History::Truncated, 0));
+        assert_eq!(report.size, (len / record_len) as u64);
+        assert!(!report.is_clean());
+
+        // Seen from an earlier checkpoint, history is fine but the log is not.
+        let earlier = audit(log.path(), &earlier).unwrap();
+        let expected = if len >= 3 * record_len { History::Intact } else { History::Truncated };
+        assert_eq!((earlier.history, earlier.is_clean()), (expected, false));
     }
 }
 
@@ -217,11 +228,12 @@ fn audit_finds_every_changed_byte() {
                     assert_eq!((report.history, report.altered_count), (History::Intact, 0));
                     assert!(report.bookkeeping_damaged, "{context}");
                 }
-                // One slot is a copy of an older state, or may be cut short by a
-                // crash, so losing it is not damage. All entries are still found.
                 _ => {
                     assert_eq!((report.history, report.size), (History::Intact, 6), "{context}");
-                    assert!(report.is_clean(), "{context}");
+                    assert_eq!(report.altered_count, 0, "{context}");
+                    // The first slot holds the newest state here. The second is
+                    // only a spare, and a crash can leave it like this.
+                    assert_eq!(report.bookkeeping_damaged, at < 80, "{context}");
                 }
             }
             if which == 1 {
@@ -329,6 +341,34 @@ fn a_consistent_rewrite_is_caught_by_the_checkpoint() {
     let shorter = new_dir();
     Writer::create(shorter.path()).unwrap().append(&entries(0..4)).unwrap();
     assert_eq!(audit(shorter.path(), &saved).unwrap().history, History::Truncated);
+}
+
+/// `commit` can be put back to an older state, whose checksum is good.
+#[test]
+fn audit_notices_a_commit_that_is_too_old() {
+    let (old, new) = before_and_after(3, 3);
+    let good = checkpoint(log_with(&new).path());
+    let log = log_with(&[new[0].clone(), new[1].clone(), old[2].clone()]);
+    let report = audit(log.path(), &good).unwrap();
+    assert_eq!((report.history, report.size, report.altered_count), (History::Intact, 6, 0));
+    assert!(report.bookkeeping_damaged);
+    // Opening the log for writing is enough to repair it.
+    assert_eq!(Writer::open(log.path()).unwrap().1.entries_kept, 3);
+    assert!(audit(log.path(), &good).unwrap().is_clean());
+}
+
+#[test]
+fn an_interrupted_init_can_be_repeated() {
+    let dir = new_dir();
+    let log = dir.path().join("a/b/c");
+    fs::create_dir_all(&log).unwrap();
+    fs::write(log.join("entries"), "").unwrap();
+    assert!(matches!(Writer::open(&log), Err(Error::NotALog)));
+    Writer::create(&log).unwrap().append(&["x"]).unwrap();
+    assert!(matches!(Writer::create(&log), Err(Error::Refused(_))));
+    // Entries without a commit are somebody's data, not an unfinished init.
+    fs::remove_file(log.join("commit")).unwrap();
+    assert!(matches!(Writer::create(&log), Err(Error::Refused(_))));
 }
 
 #[test]

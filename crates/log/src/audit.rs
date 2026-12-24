@@ -64,7 +64,8 @@ pub fn audit(dir: &Path, checkpoint: &Checkpoint) -> Result<Report, Error> {
 
     let mut computed = Frontier::default();
     let mut root_at_checkpoint = (checkpoint.size == 0).then(|| computed.root());
-    let mut bookkeeping_damaged = head.is_none();
+    // The log cannot be shorter than its operator once signed it to be.
+    let mut bookkeeping_damaged = committed < checkpoint.size;
     let (mut altered, mut altered_count) = (Vec::new(), 0);
     let mut position = 0_u64;
     for index in 0.. {
@@ -81,6 +82,16 @@ pub fn audit(dir: &Path, checkpoint: &Checkpoint) -> Result<Report, Error> {
         if !intact && !must_exist && (record.is_none() || index >= checkpoint.size) {
             break;
         }
+        // Nothing is left at this position, or only the start of an entry.
+        let end = match head.filter(|head| head.size == index + 1) {
+            Some(head) => Some(head.entries_len),
+            None => tree.offset(index + 1).filter(|_| record.is_none()),
+        };
+        if record.is_none() && (position >= entries_len || end.is_some_and(|end| end > entries_len))
+        {
+            bookkeeping_damaged = true;
+            break;
+        }
         if !intact {
             altered_count += 1;
             if altered.len() < MAX_LISTED {
@@ -95,8 +106,14 @@ pub fn audit(dir: &Path, checkpoint: &Checkpoint) -> Result<Report, Error> {
         if must_exist && altered_count == 0 && stored != Some(expected) {
             bookkeeping_damaged = true;
         }
-        if head.is_some_and(|head| head.size == computed.size() && head.root != computed.root()) {
-            bookkeeping_damaged |= altered_count == 0;
+        let end = position + record.len();
+        if altered_count == 0
+            && head.is_some_and(|head| {
+                head.size == computed.size()
+                    && (head.root, head.entries_len) != (computed.root(), end)
+            })
+        {
+            bookkeeping_damaged = true;
         }
         if computed.size() == checkpoint.size {
             let root = computed.root();
@@ -110,7 +127,7 @@ pub fn audit(dir: &Path, checkpoint: &Checkpoint) -> Result<Report, Error> {
         }
 
         let start = position;
-        position += record.len();
+        position = end;
         if !intact {
             // If this entry's length was changed, the next one is found with the
             // offsets in `tree`, so that only this entry is reported. Only ever

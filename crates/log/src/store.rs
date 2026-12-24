@@ -17,19 +17,21 @@
 //!   as far as the disk keeps what it confirmed as flushed.
 //! - **If it does not return**, reopening the log finds some prefix of the
 //!   batch: none, some or all of the entries, in order, each one whole.
-//! - **Committed entries are never dropped silently.** If fewer entries are
-//!   readable than were committed, opening fails with [`Error::Corrupt`].
+//! - **Committed entries are never dropped silently.** If `entries` is shorter
+//!   than what was committed, opening it for appending fails with
+//!   [`Error::Corrupt`]. Damage that keeps the length is noticed when the entry
+//!   is read, and by an [audit](crate::audit).
 //!
 //! Readers take no lock. They read `commit` once and then look only at bytes it
 //! covers, which no writer ever changes.
 
 use crate::Error;
-use crate::files::{lock, sync_dir};
+use crate::files::{create_dir, lock, replace};
 use crate::tree::{self, Frontier, Nodes, node_count, node_position};
 use counterfoil_verify::Hash;
 use counterfoil_verify::receipt::{Entry, MAX_ENTRY_LEN, SALT_LEN};
 use sha2::{Digest, Sha256};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::Path;
@@ -289,31 +291,26 @@ pub struct Writer {
 impl Writer {
     /// Creates an empty log in `dir`, which must not already hold one.
     pub fn create(dir: &Path) -> Result<Self, Error> {
-        fs::create_dir_all(dir)?;
-        let lock = lock(dir)?;
-        let create = |name: &str| {
-            OpenOptions::new().read(true).write(true).create_new(true).open(dir.join(name))
-        };
-        let mut writer = Self {
-            // `commit` marks the directory as a log, so it is created last.
-            entries: create("entries")?,
-            tree: create("tree")?,
-            commit: create("commit")?,
-            frontier: Frontier::default(),
-            entries_len: 0,
-            slot: 1,
-            failed: false,
-            _lock: lock,
-        };
-        writer.commit()?;
-        sync_dir(dir)?;
-        // The directory itself may be new as well.
-        if let Ok(dir) = dir.canonicalize()
-            && let Some(parent) = dir.parent()
-        {
-            sync_dir(parent)?;
+        create_dir(dir)?;
+        let lock = lock(&dir.join("lock"))?;
+        let exists = || Error::Refused("this directory already holds a log".into());
+        if dir.join("commit").try_exists()? {
+            return Err(exists());
         }
-        Ok(writer)
+        for name in ["entries", "tree"] {
+            // Empty files are what an interrupted attempt leaves.
+            let file = OpenOptions::new().create(true).append(true).open(dir.join(name))?;
+            if file.metadata()?.len() > 0 {
+                return Err(exists());
+            }
+            file.sync_all()?;
+        }
+        // `commit` turns the directory into a log, so it appears last and whole.
+        let empty = Head { size: 0, entries_len: 0, root: Frontier::default().root() };
+        let mut commit = vec![0; SLOT_OFFSETS[1] as usize + SLOT_LEN];
+        commit[..SLOT_LEN].copy_from_slice(&empty.encode());
+        replace(&dir.join("commit"), &commit)?;
+        Ok(Self::open_locked(dir, lock)?.0)
     }
 
     /// Opens a log for appending, and repairs what an interrupted writer left.
@@ -321,7 +318,10 @@ impl Writer {
         if !dir.join("commit").try_exists()? {
             return Err(Error::NotALog);
         }
-        let lock = lock(dir)?;
+        Self::open_locked(dir, lock(&dir.join("lock"))?)
+    }
+
+    fn open_locked(dir: &Path, lock: File) -> Result<(Self, Recovery), Error> {
         let (head, slot) = Head::read(dir)?;
         let open = |name: &str, create| {
             let mut options = OpenOptions::new();
@@ -337,6 +337,9 @@ impl Writer {
             failed: false,
             _lock: lock,
         };
+        // The last writer may have stopped before it flushed this slot. Make it
+        // durable before the other one is overwritten, so that one is always good.
+        writer.write_slot(&head)?;
         let recovery = writer.recover(&head)?;
         Ok((writer, recovery))
     }
@@ -481,12 +484,15 @@ impl Writer {
     }
 
     fn commit(&mut self) -> Result<(), Error> {
-        let head = Head { size: self.size(), entries_len: self.entries_len, root: self.root() };
         self.slot = 1 - self.slot;
+        let (size, entries_len, root) = (self.size(), self.entries_len, self.root());
+        self.write_slot(&Head { size, entries_len, root })
+    }
+
+    fn write_slot(&mut self, head: &Head) -> Result<(), Error> {
         self.commit.seek(SeekFrom::Start(SLOT_OFFSETS[self.slot]))?;
         self.commit.write_all(&head.encode())?;
-        self.commit.sync_data()?;
-        Ok(())
+        Ok(self.commit.sync_data()?)
     }
 }
 

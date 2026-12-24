@@ -154,17 +154,17 @@ fn public_key(text: &str) -> Result<VerifierKey, String> {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse().command) {
-        Ok(code) => code,
-        // The reader of our output, such as `head`, has seen enough.
-        Err(Error::Io(error)) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("error: {error}");
-            ExitCode::from(match error {
-                Error::Checkpoint(_) | Error::Proof(_) | Error::Refused(_) => 1,
-                _ => 2,
-            })
-        }
+    let error = match run(Cli::parse().command) {
+        Ok(code) => return code,
+        Err(error) => error,
+    };
+    // Nobody may be reading stderr either, and that must not matter.
+    let _ = writeln!(io::stderr(), "error: {error}");
+    match error {
+        Error::Checkpoint(_) | Error::Proof(_) | Error::Refused(_) => ExitCode::FAILURE,
+        // This includes a closed output pipe. It must not turn into a success,
+        // because the verdict that could not be printed may have been bad.
+        _ => ExitCode::from(2),
     }
 }
 
@@ -227,7 +227,8 @@ fn run(command: Command) -> Result<ExitCode, Error> {
                 }
                 Ok(verified) => {
                     describe(&verified, &mut out)?;
-                    writeln!(out, "\n{}", printable(&verified.entry.data))?;
+                    let entry = printable(&verified.entry.data).replace('\n', "\n         ");
+                    writeln!(out, "entry    {entry}")?;
                 }
                 Err(error) => {
                     writeln!(io::stderr(), "INVALID  {error}")?;
@@ -245,7 +246,6 @@ fn run(command: Command) -> Result<ExitCode, Error> {
             let text = read_up_to(io::stdin().lock(), MAX_RECEIPT_LEN)?;
             let text = String::from_utf8(text).map_err(|_| FormatError("not UTF-8 text"))?;
             let request = Request::parse(&text)?;
-            fs::create_dir_all(&state)?;
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
             let key = SecretKey::load(&key)?;
             write!(out, "{}", cosign(&state, &request, &log_key, &key, first_use, now)?)?;
@@ -262,16 +262,22 @@ fn run(command: Command) -> Result<ExitCode, Error> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn warn(text: std::fmt::Arguments) {
+    let _ = writeln!(io::stderr(), "{text}");
+}
+
 fn report(recovery: &Recovery) {
     let Recovery { entries_kept, bytes_discarded, tree_rebuilt } = recovery;
     if *entries_kept > 0 {
-        eprintln!("recovered {entries_kept} entries whose append was interrupted");
+        warn(format_args!("recovered {entries_kept} entries whose append was interrupted"));
     }
     if *bytes_discarded > 0 {
-        eprintln!("removed {bytes_discarded} bytes of an entry that was only partly written");
+        warn(format_args!(
+            "removed {bytes_discarded} bytes of an entry that was only partly written"
+        ));
     }
     if *tree_rebuilt {
-        eprintln!("rebuilt the 'tree' file from the entries");
+        warn(format_args!("rebuilt the 'tree' file from the entries"));
     }
 }
 
@@ -383,7 +389,9 @@ fn run_audit(
     if report.altered_count > report.altered.len() as u64 {
         writeln!(out, "            {} altered entries in total", report.altered_count)?;
     }
-    if report.history == History::Changed && report.altered_count == 0 {
+    // The entries are listed in order, so any that is covered comes first.
+    let named = report.altered.first().is_some_and(|index| *index < covered);
+    if report.history == History::Changed && !named {
         writeln!(out, "            the log's own hashes were rewritten to match the change,")?;
         writeln!(out, "            so it cannot tell which entry it was")?;
     }
@@ -402,11 +410,16 @@ fn run_audit(
     Ok(ExitCode::from(u8::from(!report.is_clean())))
 }
 
-/// Makes untrusted bytes safe to print: control characters could otherwise
-/// move the cursor and draw a false verdict.
+/// Makes untrusted bytes safe to print. Control characters could move the cursor
+/// and draw a false verdict, and others can hide or reorder text.
 fn printable(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes)
-        .chars()
-        .map(|c| if c.is_control() && c != '\n' { '\u{fffd}' } else { c })
-        .collect()
+    let harmless = |c: char| match c {
+        '\n' => true,
+        // Bidirectional controls and characters without a width.
+        '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' => false,
+        '\u{2060}'..='\u{206f}' | '\u{feff}' => false,
+        _ => !c.is_control(),
+    };
+    let show = |c: char| if harmless(c) { c.to_string() } else { c.escape_unicode().to_string() };
+    String::from_utf8_lossy(bytes).chars().map(show).collect()
 }

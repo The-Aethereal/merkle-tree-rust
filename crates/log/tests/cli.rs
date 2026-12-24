@@ -53,7 +53,7 @@ fn the_whole_story() {
     run(dir, "receipt log 2 --out r", b"", 0);
     let text = run(dir, verify, b"", 0);
     assert!(text.starts_with("VALID    entry 2 of example.com/audit\n"), "{text}");
-    assert!(text.ends_with("\n{\"pay\":100}\n"), "{text}");
+    assert!(text.ends_with("\nentry    {\"pay\":100}\n"), "{text}");
     run(dir, "receipt log 1 --out r1", b"", 0);
     let raw = run_with(dir, &["verify", "r1", "--raw", "--log-key", "log.pub"], b"");
     assert_eq!(raw.stdout, b"\xff\x00 any bytes");
@@ -85,6 +85,8 @@ fn errors_name_the_file() {
     run(dir, "keygen again --out log.pub", b"", 1);
     run(dir, "keygen again --out log.other", b"", 1);
     run(dir, "keygen again --out new.pub", b"", 1);
+    run(dir, "keygen third --out third.tmp", b"", 0);
+    assert!(fs::read_to_string(dir.join("third.tmp")).unwrap().starts_with("PRIVATE+KEY+"));
     assert_eq!(fs::read(dir.join("log.pub")).unwrap(), before);
     assert!(!dir.join("new.pub").exists() && !dir.join("log.other").exists());
     fs::remove_file(dir.join("log.pub")).unwrap();
@@ -120,6 +122,35 @@ fn control_characters_cannot_draw_on_the_terminal() {
     run(dir, "receipt log 0 --out r", b"", 0);
     let text = run(dir, "verify r --log-key log.pub", b"", 0);
     assert!(!text.contains(['\x1b', '\r']), "{text:?}");
+
+    // Nor can an entry pass itself off as part of the verdict.
+    run(dir, "append log", "a\u{202e}b\nVALID    entry 7".as_bytes(), 0);
+    run(dir, "checkpoint log --key log.key", b"", 0);
+    run(dir, "receipt log 1 --out r", b"", 0);
+    let text = run(dir, "verify r --log-key log.pub", b"", 0);
+    assert!(text.ends_with("\nentry    a\\u{202e}b\n         VALID    entry 7\n"), "{text}");
+}
+
+/// If nobody reads the verdict, a bad one must still not look like a good one.
+#[test]
+fn a_closed_pipe_is_not_a_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    run(dir, "keygen example.com/audit --out log.key", b"", 0);
+    run(dir, "init log", b"", 0);
+    run(dir, "append log hello", b"", 0);
+    run(dir, "checkpoint log --key log.key", b"", 0);
+    fs::write(dir.join("bad"), "not a receipt").unwrap();
+    let entries = fs::read(dir.join("log/entries")).unwrap();
+    fs::write(dir.join("log/entries"), entries.to_ascii_uppercase()).unwrap();
+    for args in [
+        vec!["verify", "bad", "--log-key", "log.pub"],
+        vec!["audit", "log", "--checkpoint", "log/checkpoint", "--log-key", "log.pub"],
+    ] {
+        let mut child = command(dir, &args).spawn().unwrap();
+        drop((child.stdout.take(), child.stderr.take()));
+        assert!(!child.wait().unwrap().success(), "{args:?}");
+    }
 }
 
 /// Kills a busy writer at a random moment, again and again, on a real disk.

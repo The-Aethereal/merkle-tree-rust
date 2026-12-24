@@ -176,6 +176,23 @@ fn an_honest_operator_cannot_sign_a_contradiction() {
     }
 }
 
+/// Several processes may sign while the log grows. The stored checkpoint must
+/// never go back to an older one.
+#[test]
+fn signing_in_parallel_is_orderly() {
+    let s = setup(1);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| (0..15).for_each(|_| drop(s.sign())));
+        }
+        (0..15).for_each(|_| s.append(1));
+    });
+    let size = |note: &str| counterfoil_verify::checkpoint::read_checkpoint(note).unwrap().size;
+    assert_eq!(size(&s.sign()), 16);
+    let files = std::fs::read_dir(s.log.path()).unwrap().count();
+    assert_eq!(files, 6, "no temporary files are left");
+}
+
 #[test]
 fn attaching_checks_the_cosignature() {
     let s = setup(3);
@@ -188,6 +205,12 @@ fn attaching_checks_the_cosignature() {
     let error = attach_cosignature(log, &old, &s.policy());
     assert!(matches!(error, Err(Error::Checkpoint(CheckpointError::BadSignature { .. }))));
     assert!(matches!(attach_cosignature(log, "nonsense", &s.policy()), Err(Error::Format(_))));
+    assert_eq!(latest_checkpoint(log).unwrap().unwrap(), current, "left alone");
+
+    // A line by anyone but the witness in the policy is not stored.
+    let line = s.cosign(&s.request(3), false).unwrap();
+    let log_only = Policy::new(s.log_key.public().clone(), vec![]).unwrap();
+    refused(attach_cosignature(log, &line, &log_only), "not a cosignature by");
     assert_eq!(latest_checkpoint(log).unwrap().unwrap(), current, "left alone");
 
     // A second cosignature by the same witness replaces the first.
