@@ -82,15 +82,16 @@ pub fn audit(dir: &Path, checkpoint: &Checkpoint) -> Result<Report, Error> {
         if !intact && !must_exist && (record.is_none() || index >= checkpoint.size) {
             break;
         }
-        // Nothing is left at this position, or only the start of an entry.
-        let end = match head.filter(|head| head.size == index + 1) {
-            Some(head) => Some(head.entries_len),
-            None => tree.offset(index + 1).filter(|_| record.is_none()),
-        };
-        if record.is_none() && (position >= entries_len || end.is_some_and(|end| end > entries_len))
-        {
-            bookkeeping_damaged = true;
-            break;
+        if record.is_none() {
+            let end = match head.filter(|head| head.size == index + 1) {
+                Some(head) => Some(head.entries_len),
+                None => tree.offset(index + 1),
+            };
+            // Nothing is left at this position, or only the start of an entry.
+            if position >= entries_len || end.is_some_and(|end| end > entries_len) {
+                bookkeeping_damaged = true;
+                break;
+            }
         }
         if !intact {
             altered_count += 1;

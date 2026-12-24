@@ -133,16 +133,18 @@ fn in_memory() {
 fn on_disk(dir: &std::path::Path) {
     println!("\n### On disk, entries of {ENTRY_LEN} bytes\n");
     println!(
-        "| Entries | Open and prove one entry | Prove, already open | Consistency proof | Full audit | Disk space per entry |"
+        "| Entries | Appends, 10,000 at a time | Open and prove one entry | Prove, already open | Consistency proof | Full audit | Disk space per entry |"
     );
-    println!("|--:|--:|--:|--:|--:|--:|");
+    println!("|--:|--:|--:|--:|--:|--:|--:|");
     for size in SIZES {
         let log = dir.join(format!("log-{size}"));
         let mut writer = Writer::create(&log).unwrap();
+        let started = Instant::now();
         for start in (0..size).step_by(10_000) {
             let batch: Vec<_> = (start..size.min(start + 10_000)).map(entry).collect();
             writer.append(&batch).unwrap();
         }
+        let rate = size as f64 / started.elapsed().as_secs_f64();
         let root = writer.root();
         drop(writer);
         let prove = |reader: &mut Reader, run| {
@@ -169,7 +171,7 @@ fn on_disk(dir: &std::path::Path) {
             .map(|f| log.join(f).metadata().unwrap().len())
             .sum();
         println!(
-            "| {size} | {} | {} | {} | {} | {} bytes |",
+            "| {size} | {rate:.0} per second | {} | {} | {} | {} | {} bytes |",
             show(cold),
             show(warm),
             show(consistency),
