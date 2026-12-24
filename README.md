@@ -207,6 +207,7 @@ they [must fail against the current code](crates/verify/tests/false_proofs.rs) a
 | Against tampering | Every one-byte change to a receipt is rejected, if the verifier lists the keys of all its signers. So is every wrong index in every tree up to 70 leaves |
 | Against crashes | Files cut off at every byte, a kill loop, and a [system call trace](crates/log/tests/flush_order.sh) of the flush order |
 | Against hostile input | Five [fuzz targets](fuzz/fuzz_targets), for receipts, checkpoints and keys, witness requests, proofs and damaged log files |
+| Of the tests themselves | Of 463 small faults put into the verifier and the log by [`cargo-mutants`](https://mutants.rs) (all but the command line), the tests notice 455. The other 8 change speed or disk flushes, not results |
 
 ## What else exists
 
