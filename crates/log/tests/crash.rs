@@ -336,6 +336,28 @@ fn ordinary_mistakes_are_errors() {
     }
 }
 
+/// A failing disk must be reported as that, and not as a log that ends early.
+#[test]
+#[cfg(unix)]
+fn read_errors_are_not_mistaken_for_missing_data() {
+    let (_, files) = before_and_after(3, 3);
+    let good = checkpoint(log_with(&files).path());
+    for name in FILES {
+        let log = log_with(&files);
+        let path = log.path().join(name);
+        // Opening a directory works, and reading from it fails.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let reader = Reader::open(log.path()).and_then(|mut log| log.entry(0));
+        assert!(matches!(reader, Err(Error::Io(_))), "{name}");
+        assert!(matches!(audit(log.path(), &good), Err(Error::Io(_))), "{name}");
+        assert!(matches!(Reader::open(&path.join("x")), Err(Error::NotALog)), "{name}");
+    }
+    let file = log_with(&files);
+    let not_a_directory = file.path().join("entries");
+    assert!(matches!(Reader::open(&not_a_directory), Err(Error::Io(_))));
+}
+
 #[test]
 fn equal_entries_have_different_hashes() {
     let dir = new_dir();

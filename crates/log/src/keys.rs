@@ -201,7 +201,7 @@ mod tests {
             let key = SecretKey::generate("example.com/log", kind).unwrap();
             let decoded = SecretKey::decode(&key.encode()).unwrap();
             assert_eq!(decoded.public, key.public);
-            assert!(!format!("{key:?}").contains(&Base64::encode_string(key.key.as_bytes())));
+            assert_eq!(format!("{key:?}"), format!("SecretKey({})", key.public));
         }
     }
 

@@ -488,3 +488,21 @@ impl Writer {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn impossible_heads_are_refused_even_with_a_good_checksum() {
+        let decode =
+            |size, entries_len| Head::decode(&Head { size, entries_len, root: [1; 32] }.encode());
+        let smallest = Record::MIN_LEN;
+        assert!(decode(0, 0).is_some());
+        assert!(decode(3, 3 * smallest).is_some());
+        assert!(decode(3, 3 * smallest - 1).is_none());
+        assert!(decode(u64::MAX, u64::MAX).is_none());
+        assert!(decode(1, (1 << 62) - 1).is_some());
+        assert!(decode(1, 1 << 62).is_none());
+    }
+}

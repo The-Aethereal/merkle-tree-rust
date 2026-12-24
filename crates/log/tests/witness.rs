@@ -196,6 +196,32 @@ fn attaching_checks_the_cosignature() {
         let verified = attach_cosignature(log, &line.unwrap(), &s.policy()).unwrap();
         assert_eq!((verified.cosignatures.len(), verified.ignored_signatures), (1, 0));
     }
+    // Signing again when nothing changed must not throw the cosignature away.
+    let cosigned = latest_checkpoint(log).unwrap().unwrap();
+    assert_eq!(s.sign(), cosigned);
+}
+
+/// "There is no earlier checkpoint" and "the earlier checkpoint cannot be read"
+/// must not be confused. The second would allow a contradiction to be signed.
+#[test]
+#[cfg(unix)]
+fn an_unreadable_memory_is_not_an_empty_one() {
+    let s = setup(3);
+    s.sign();
+    let request = s.request(0);
+    s.cosign(&request, true).unwrap();
+    let remembered = std::fs::read_dir(s.state.path())
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .find(|path| !path.ends_with("lock"))
+        .unwrap();
+    for path in [&remembered, &s.log.path().join("checkpoint")] {
+        // A directory in its place exists, but reading it fails.
+        std::fs::remove_file(path).unwrap();
+        std::fs::create_dir(path).unwrap();
+    }
+    assert!(matches!(s.cosign(&request, true), Err(Error::Io(_))));
+    assert!(matches!(sign_checkpoint(s.log.path(), &s.log_key), Err(Error::Io(_))));
 }
 
 #[test]
