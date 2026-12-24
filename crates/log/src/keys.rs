@@ -57,7 +57,7 @@ impl SecretKey {
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(path)?;
+        let mut file = files::named(path, options.open(path))?;
         file.write_all(self.encode().as_bytes())?;
         Ok(file.sync_all()?)
     }
@@ -66,7 +66,8 @@ impl SecretKey {
     pub fn load(path: &Path) -> Result<Self, Error> {
         #[cfg(unix)]
         {
-            let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(path)?.permissions());
+            let metadata = files::named(path, fs::metadata(path))?;
+            let mode = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions());
             if mode & 0o077 != 0 {
                 return Err(Error::Refused(format!(
                     "{} can be read by other users; run: chmod 600 {0}",
@@ -74,7 +75,7 @@ impl SecretKey {
                 )));
             }
         }
-        Self::decode(&fs::read_to_string(path)?)
+        Self::decode(&files::named(path, fs::read_to_string(path))?)
     }
 
     fn encode(&self) -> String {

@@ -32,7 +32,7 @@ enum Command {
     Keygen {
         /// A name for the key, such as example.com/audit-log. A log's name is its key's name.
         name: String,
-        /// Where to write the secret key. The public key goes next to it, in <FILE>.pub.
+        /// Where to write the secret key, such as log.key. The public key goes to log.pub.
         #[arg(long, value_name = "FILE")]
         out: PathBuf,
         /// Make a witness key instead of a log key.
@@ -173,10 +173,17 @@ fn run(command: Command) -> Result<ExitCode, Error> {
     match command {
         Command::Keygen { name, out: path, witness } => {
             let kind = if witness { KeyKind::Witness } else { KeyKind::Log };
+            let public_path = path.with_extension("pub");
+            if public_path.try_exists()? || public_path == path {
+                let path = public_path.display();
+                return Err(Error::Refused(format!(
+                    "{path} exists, or is not a secret key's name"
+                )));
+            }
             let key = SecretKey::generate(&name, kind)?;
             key.save(&path)?;
             let public = format!("{}\n", key.public());
-            files::replace(&path.with_extension("pub"), public.as_bytes())?;
+            files::replace(&public_path, public.as_bytes())?;
             write!(out, "{public}")?;
         }
         Command::Init { log } => drop(Writer::create(&log)?),
@@ -211,7 +218,7 @@ fn run(command: Command) -> Result<ExitCode, Error> {
             }
         }
         Command::Verify { receipt, trust, raw } => {
-            let bytes = read_up_to(File::open(receipt)?, MAX_RECEIPT_LEN)?;
+            let bytes = read_up_to(files::named(&receipt, File::open(&receipt))?, MAX_RECEIPT_LEN)?;
             let policy = trust.policy()?;
             match Receipt::parse(&bytes).map_err(Into::into).and_then(|r| r.verify(&policy)) {
                 Ok(verified) if raw => {
@@ -327,7 +334,7 @@ fn read_up_to(from: impl Read, limit: usize) -> Result<Vec<u8>, Error> {
 
 fn make_receipt(log: &Path, index: u64, checkpoint: Option<&Path>) -> Result<Receipt, Error> {
     let checkpoint = match checkpoint {
-        Some(path) => fs::read_to_string(path)?,
+        Some(path) => files::named(path, fs::read_to_string(path))?,
         None => latest_checkpoint(log)?
             .ok_or_else(|| Error::Refused("the log has no checkpoint yet".into()))?,
     };
@@ -350,11 +357,12 @@ fn describe(verified: &VerifiedReceipt, out: &mut impl Write) -> io::Result<()> 
 
 fn run_audit(
     log: &Path,
-    checkpoint: &Path,
+    path: &Path,
     policy: &Policy,
     out: &mut impl Write,
 ) -> Result<ExitCode, Error> {
-    let checkpoint = verify_checkpoint(&fs::read_to_string(checkpoint)?, policy)?.checkpoint;
+    let checkpoint =
+        verify_checkpoint(&files::named(path, fs::read_to_string(path))?, policy)?.checkpoint;
     let report = audit(log, &checkpoint)?;
     let (covered, size) = (checkpoint.size, report.size);
     writeln!(out, "checkpoint  signature valid, covers the first {covered} entries")?;

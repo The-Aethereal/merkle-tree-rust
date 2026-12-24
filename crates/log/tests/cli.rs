@@ -75,6 +75,29 @@ fn the_whole_story() {
 }
 
 #[test]
+fn errors_name_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    run(dir, "keygen example.com/audit --out log.key", b"", 0);
+    // An existing key is never replaced, neither half of it.
+    let before = fs::read(dir.join("log.pub")).unwrap();
+    run(dir, "keygen again --out log.key", b"", 1);
+    run(dir, "keygen again --out log.pub", b"", 1);
+    run(dir, "keygen again --out log.other", b"", 1);
+    run(dir, "keygen again --out new.pub", b"", 1);
+    assert_eq!(fs::read(dir.join("log.pub")).unwrap(), before);
+    assert!(!dir.join("new.pub").exists() && !dir.join("log.other").exists());
+    fs::remove_file(dir.join("log.pub")).unwrap();
+    assert!(run(dir, "keygen again --out log.key", b"", 2).contains("log.key: "));
+    fs::write(dir.join("log.pub"), before).unwrap();
+    run(dir, "init log", b"", 0);
+    assert!(run(dir, "checkpoint log --key missing.key", b"", 2).contains("missing.key: "));
+    assert!(run(dir, "verify missing --log-key log.pub", b"", 2).contains("missing: "));
+    assert!(run(dir, "append elsewhere x", b"", 2).contains("not a Counterfoil log"));
+    assert!(run(dir, "verify log.pub --log-key nonsense", b"", 2).contains("public key"));
+}
+
+#[test]
 fn a_bad_line_stops_the_import_after_the_good_ones() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
