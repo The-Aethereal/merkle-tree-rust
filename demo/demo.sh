@@ -4,14 +4,16 @@
 set -eu
 binary=${1:-}
 if [ -z "$binary" ]; then
-    cd "$(dirname "$0")/.."
-    cargo build --quiet --release
-    binary=${CARGO_TARGET_DIR:-target}/release/counterfoil
+    root=$(dirname "$0")/..
+    cargo build --quiet --release --manifest-path "$root/Cargo.toml"
+    binary=${CARGO_TARGET_DIR:-$root/target}/release/counterfoil
 fi
 binary=$(realpath "$binary")
+events=$(realpath "$(dirname "$0")/events.jsonl")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
+cp "$events" events.jsonl
 counterfoil() { "$binary" "$@"; }
 
 say() { printf '\n# %s\n' "$1"; }
@@ -20,12 +22,6 @@ show() { printf '$ %s\n' "$1"; eval "$1" || printf '(exit status %s)\n' "$?"; }
 say "The operator makes a key, starts a log and pipes events into it."
 show 'counterfoil keygen example.com/payments --out log.key'
 show 'counterfoil init log'
-cat >events.jsonl <<'JSON'
-{"action":"payment.create","actor":"sam","invoice":"INV-2041","amount":1280}
-{"action":"payment.approve","actor":"dana","invoice":"INV-2041","amount":1280}
-{"action":"limit.change","actor":"root","limit":5000}
-{"action":"logout","actor":"dana"}
-JSON
 show 'cat events.jsonl | counterfoil append log --jsonl'
 
 say "An auditor keeps a signed checkpoint where the operator cannot reach it."

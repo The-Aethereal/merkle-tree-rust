@@ -1,0 +1,4 @@
+{"action":"payment.create","actor":"sam","invoice":"INV-2041","amount":1280}
+{"action":"payment.approve","actor":"dana","invoice":"INV-2041","amount":1280}
+{"action":"limit.change","actor":"root","limit":5000}
+{"action":"logout","actor":"dana"}
