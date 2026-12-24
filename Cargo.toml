@@ -1,7 +1,32 @@
-[package]
-name = "merkle-tree"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["bench", "fuzz"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.89"
+repository = "https://github.com/The-Aethereal/merkle-tree-rust"
+publish = false
 
-[dependencies]
-alloy-primitives = "1.5.2"
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+[profile.release.package.counterfoil-wasm]
+opt-level = "z"
+
+# Keep the tests fast: they hash and verify signatures in tight loops.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

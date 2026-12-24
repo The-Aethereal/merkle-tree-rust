@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Check a Counterfoil receipt</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23275d4b' d='M3 7h9v18H3z'/%3E%3Cpath fill='%23275d4b' opacity='.45' d='M15 7h14v18H15z'/%3E%3C/svg%3E">
+<style>{{STYLE}}</style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="brand">Counterfoil</p>
+    <h1>Is this receipt genuine?</h1>
+    <p class="lede">Check that an entry really is in a log, without seeing the rest of the log
+      and without asking whoever runs it.</p>
+  </header>
+
+  <section id="verdict" class="ticket idle" aria-live="polite">
+    <div class="stub"><span id="mark" aria-hidden="true">?</span><strong id="headline">Not checked</strong></div>
+    <div class="body">
+      <p id="summary">The verifier has not started. This page needs JavaScript and WebAssembly.</p>
+      <figure id="claim" hidden>
+        <figcaption id="claim-label"></figcaption>
+        <pre id="entry"></pre>
+      </figure>
+      <ol id="checks"></ol>
+    </div>
+  </section>
+
+  <p class="actions">
+    <button type="button" id="example">Load an example</button>
+    <button type="button" id="tamper" disabled>Change one character of the entry</button>
+    <button type="button" id="clear" class="quiet">Clear</button>
+  </p>
+
+  <section class="inputs">
+    <div>
+      <label for="receipt">Receipt</label>
+      <p class="hint">Paste its text, drop a <code>.tlog-proof</code> file anywhere on this
+        page, or <button type="button" id="choose" class="link">choose a file</button></p>
+      <input type="file" id="file" hidden>
+      <textarea id="receipt" rows="13" spellcheck="false" autocomplete="off"
+        placeholder="c2sp.org/tlog-proof@v1"></textarea>
+    </div>
+    <div>
+      <label for="log-key">The log's public key</label>
+      <p class="hint">Get it from someone you trust, not from whoever sent the receipt.
+        A forger would send you a matching key.</p>
+      <textarea id="log-key" rows="3" spellcheck="false" autocomplete="off"
+        placeholder="example.com/log+1a2b3c4d+AW…"></textarea>
+      <label for="witness-keys">Witness keys <span class="optional">optional, one per line</span></label>
+      <p class="hint">With a witness you do not have to take the operator's word that there is
+        only one version of the log. Every witness listed here has to have signed.</p>
+      <textarea id="witness-keys" rows="4" spellcheck="false" autocomplete="off"></textarea>
+    </div>
+  </section>
+
+  <section class="fine-print">
+    <div>
+      <h2>What a genuine receipt shows</h2>
+      <p>The log's key signed a state of the log that contains exactly this entry at exactly this
+        position. If a witness signed too, that state extends every earlier one the witness saw.</p>
+    </div>
+    <div>
+      <h2>What it does not show</h2>
+      <p>That the entry is true, that nothing was left out of the log, or when it was written.
+        Only a witness adds a time, and that is the witness's own clock.</p>
+    </div>
+    <div>
+      <h2>Nothing leaves this page</h2>
+      <p>The check runs here, in the same Rust code as the command-line tool. The page's security
+        policy forbids it to contact any server. It could only send you to another address, which you
+        would see. You can save this file and use it offline.</p>
+    </div>
+  </section>
+</main>
+<script>{{SCRIPT}}</script>
+</body>
+</html>

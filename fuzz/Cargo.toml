@@ -1,0 +1,51 @@
+[package]
+name = "counterfoil-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+counterfoil = { path = "../crates/log" }
+counterfoil-verify = { path = "../crates/verify" }
+libfuzzer-sys = { version = "0.4", features = ["arbitrary-derive"] }
+tempfile = "3"
+
+[[bin]]
+name = "receipt"
+path = "fuzz_targets/receipt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "checkpoint"
+path = "fuzz_targets/checkpoint.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "witness_request"
+path = "fuzz_targets/witness_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proof"
+path = "fuzz_targets/proof.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "log_files"
+path = "fuzz_targets/log_files.rs"
+test = false
+doc = false
+bench = false
