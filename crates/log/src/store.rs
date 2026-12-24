@@ -376,10 +376,11 @@ impl Writer {
         if recovery != Recovery::default() {
             // Write the kept entries again instead of only flushing them. If a
             // flush failed earlier, the operating system may consider its copy
-            // clean although it never reached the disk.
-            self.entries.set_len(head.entries_len)?;
+            // clean although it never reached the disk. They are written over
+            // themselves, so a crash in the middle of this cannot lose them.
             self.entries.seek(SeekFrom::Start(head.entries_len))?;
             self.entries.write_all(&records)?;
+            self.entries.set_len(self.entries_len)?;
             self.tree.set_len(TreeFile::len(head.size))?;
             self.tree.seek(SeekFrom::Start(TreeFile::len(head.size)))?;
             self.tree.write_all(&nodes)?;
