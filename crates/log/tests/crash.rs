@@ -357,6 +357,34 @@ fn audit_notices_a_commit_that_is_too_old() {
     assert!(audit(log.path(), &good).unwrap().is_clean());
 }
 
+/// What an unfinished append left behind is not damage, however it looks.
+#[test]
+fn audit_ignores_an_unfinished_append() {
+    let (old, new) = before_and_after(3, 3);
+    let good = checkpoint(log_with(&old).path());
+    let mut tree = new[1].clone();
+    tree[old[1].len()..].fill(0xa5);
+    // Complete entries whose nodes were not written.
+    let log = log_with(&[new[0].clone(), tree.clone(), old[2].clone()]);
+    let report = audit(log.path(), &good).unwrap();
+    assert_eq!((report.is_clean(), report.size), (true, 6));
+    // An entry of the right length with the wrong content.
+    let mut entries = new[0].clone();
+    entries[old[0].len() + 25] ^= 1;
+    let report = audit(log_with(&[entries, tree, old[2].clone()]).path(), &good).unwrap();
+    assert_eq!((report.is_clean(), report.size), (true, 3));
+}
+
+#[test]
+fn the_newest_commit_slot_is_enough() {
+    let (_, files) = before_and_after(3, 3);
+    for len in [80, 1000, 4096, 4175] {
+        let log = log_with(&[files[0].clone(), files[1].clone(), files[2][..len].to_vec()]);
+        assert_eq!(Reader::open(log.path()).unwrap().size(), 6, "{len} bytes of 'commit'");
+        assert_recovers(log.path(), 6..=6);
+    }
+}
+
 #[test]
 fn an_interrupted_init_can_be_repeated() {
     let dir = new_dir();
